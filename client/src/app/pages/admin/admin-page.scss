@@ -358,3 +358,14 @@ code.masked-code {
     font-size: 0.85rem;
   }
 }
+.task-text {
+  display: block;
+  font-weight: 500;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.task-date {
+  display: block;
+  font-size: 0.78rem;
+  margin-top: 0.15rem;
+}

@@ -13,11 +13,17 @@ function randomObjectId() {
   return new Types.ObjectId(crypto.randomBytes(12));
 }
 
+/** 4-digit default login PIN for participants (admin can customize). */
+function randomPin() {
+  return String(crypto.randomInt(1000, 10000));
+}
+
 const SantaUserSchema = new Schema(
   {
     _id: { type: Schema.Types.ObjectId, default: randomObjectId },
     name: { type: String, required: true, trim: true, maxlength: 100 },
-    email: { type: String, required: true, trim: true, lowercase: true, maxlength: 254 },
+    email: { type: String, trim: true, lowercase: true, maxlength: 254 },
+    pin: { type: String, required: true, default: randomPin, trim: true, minlength: 4, maxlength: 20 },
     // "Guess who" extras, filled by import for now; no form field yet.
     funnyTitle: { type: String, trim: true, maxlength: 100 },
     guessQuote: { type: String, trim: true, maxlength: 500 },
@@ -32,9 +38,14 @@ SantaUserSchema.index(
   { santaKey: 1 },
   { unique: true, partialFilterExpression: { santaKey: { $exists: true } }, name: 'santaKey_unique' }
 );
-// One registration per email, so nobody ends up with two codes.
-SantaUserSchema.index({ email: 1 }, { unique: true, name: 'email_unique' });
+// Unique participant names (case-insensitive) so name selection & task board are unambiguous.
+SantaUserSchema.index({ name: 1 }, { unique: true, collation: { locale: 'en', strength: 2 }, name: 'name_unique' });
+// One registration per email when provided.
+SantaUserSchema.index(
+  { email: 1 },
+  { unique: true, partialFilterExpression: { email: { $type: 'string', $gt: '' } }, name: 'email_unique' }
+);
 
 const SantaUser = model('SantaUser', SantaUserSchema, 'santa_users');
 
-module.exports = { SantaUser, randomObjectId };
+module.exports = { SantaUser, randomObjectId, randomPin };

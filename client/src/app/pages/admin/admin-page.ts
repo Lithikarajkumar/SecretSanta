@@ -1,8 +1,9 @@
 import { Component, OnInit, computed, inject, signal } from '@angular/core';
+import { DatePipe } from '@angular/common';
 import { FormsModule, NgForm } from '@angular/forms';
 import { HttpErrorResponse } from '@angular/common/http';
 import { Router } from '@angular/router';
-import { ApiService, SantaUser, errorMessage } from '../../core/api.service';
+import { AdminTask, ApiService, SantaUser, errorMessage } from '../../core/api.service';
 import { Holly } from '../../decor/holly';
 import { ComponentType } from '@angular/cdk/portal';
 import { MatDialog } from '@angular/material/dialog';
@@ -27,6 +28,7 @@ const LINE_BREAK = String.fromCharCode(13, 10);
 @Component({
   selector: 'app-admin-page',
   imports: [
+    DatePipe,
     FormsModule,
     Holly,
     MatFormFieldModule,
@@ -47,33 +49,39 @@ export class AdminPage implements OnInit {
   private router = inject(Router);
 
   protected name = '';
+  protected pin = '';
   protected email = '';
   protected saving = signal(false);
   protected formError = signal('');
   protected added = signal('');
 
   protected users = signal<SantaUser[]>([]);
+  protected tasks = signal<AdminTask[]>([]);
   protected loading = signal(true);
   protected listError = signal('');
   protected copied = signal<string | null>(null);
   protected refreshing = signal(false);
   /** Rows whose giftee the admin chose to show; everything else stays masked. */
   protected shown = signal<ReadonlySet<string>>(new Set());
-  protected readonly columns = ['person', 'code', 'gifting', 'actions'];
+  protected readonly columns = ['person', 'pin', 'gifting', 'actions'];
+  protected readonly taskColumns = ['assignee', 'description', 'assignedBy', 'taskActions'];
   protected query = signal('');
   protected filtered = computed(() => {
     const q = this.query().trim().toLowerCase();
     const all = this.users();
-    return q ? all.filter((u) => u.name.toLowerCase().includes(q) || u.email.includes(q)) : all;
+    return q ? all.filter((u) => u.name.toLowerCase().includes(q) || (u.email ?? '').includes(q)) : all;
   });
   protected trackById = (_: number, u: SantaUser) => u.id;
+  protected trackTaskById = (_: number, t: AdminTask) => t.id;
   protected initials(name: string) {
     const parts = name.trim().split(/\s+/);
     return ((parts[0]?.[0] ?? '') + (parts.length > 1 ? parts[parts.length - 1][0] : '')).toUpperCase();
   }
 
-  /** Rows whose secret code and link are shown; masked by default (screen sharing). */
-  protected codesShown = signal<ReadonlySet<string>>(new Set());
+  /** Rows whose login PIN is shown; masked by default (screen sharing). */
+  protected pinsShown = signal<ReadonlySet<string>>(new Set());
+  /** Task rows whose Santa (assigner) is shown; masked by default. */
+  protected assignersShown = signal<ReadonlySet<string>>(new Set());
   protected revealedCount = computed(() => this.users().filter((u) => u.santaKey).length);
   private copyTimer?: ReturnType<typeof setTimeout>;
 
@@ -104,9 +112,10 @@ export class AdminPage implements OnInit {
   async load() {
     this.listError.set('');
     try {
-      const [users, settings] = await Promise.all([this.api.users(), this.api.settings()]);
+      const [users, settings, tasks] = await Promise.all([this.api.users(), this.api.settings(), this.api.adminTasks()]);
       this.users.set(users);
       this.showQuoteClue.set(settings.showQuoteClue);
+      this.tasks.set(tasks);
     } catch (e) {
       if (!(await this.handleAuth(e))) this.listError.set(errorMessage(e));
     } finally {
@@ -114,21 +123,41 @@ export class AdminPage implements OnInit {
     }
   }
 
-  /** Opening someone's link draws their giftee if they have none yet, so ask first. */
-  confirmOpen(event: MouseEvent, u: SantaUser) {
-    if (u.santaKey) return;
-    const ok = window.confirm(
-      `Opening ${u.name}'s link reveals for them: it draws their giftee now, as if ${u.name} opened it. Continue?`
-    );
-    if (!ok) event.preventDefault();
-  }
-
-  toggleCode(id: string) {
-    this.codesShown.update((s) => {
+  togglePin(id: string) {
+    this.pinsShown.update((s) => {
       const next = new Set(s);
       if (!next.delete(id)) next.add(id);
       return next;
     });
+  }
+
+  toggleAssigner(id: string) {
+    this.assignersShown.update((s) => {
+      const next = new Set(s);
+      if (!next.delete(id)) next.add(id);
+      return next;
+    });
+  }
+
+  toggleAllAssigners() {
+    const all = this.tasks();
+    if (all.length && this.assignersShown().size === all.length) {
+      this.assignersShown.set(new Set());
+    } else {
+      this.assignersShown.set(new Set(all.map((t) => t.id)));
+    }
+  }
+
+  async deleteTask(t: AdminTask) {
+    if (!window.confirm(`Remove the task assigned to ${t.assigneeName}?`)) return;
+    this.notice.set(null);
+    try {
+      await this.api.deleteAdminTask(t.id);
+      this.notice.set({ kind: 'ok', text: `Removed task for ${t.assigneeName}.` });
+      await this.load();
+    } catch (e) {
+      if (!(await this.handleAuth(e))) this.notice.set({ kind: 'error', text: errorMessage(e) });
+    }
   }
 
   toggleShown(id: string) {
@@ -154,10 +183,15 @@ export class AdminPage implements OnInit {
     this.formError.set('');
     this.added.set('');
     try {
-      const u = await this.api.addUser(this.name.trim(), this.email.trim());
-      this.added.set(`${u.name} was added.`);
+      const u = await this.api.addUser(
+        this.name.trim(),
+        this.email.trim() || undefined,
+        this.pin.trim() || undefined,
+      );
+      this.added.set(`${u.name} was added (PIN: ${u.pin}).`);
       form.resetForm();
       this.name = '';
+      this.pin = '';
       this.email = '';
       await this.load();
       document.getElementById('name')?.focus();
@@ -208,27 +242,28 @@ export class AdminPage implements OnInit {
   }
 
   /**
-   * Invitation email for one person (personal link + secret code). The admin's
-   * own mail app or Gmail sends it; nothing is sent by the server.
+   * Invitation message for one person (login URL + their name + PIN).
    */
-  private invitation(u: SantaUser) {
+  inviteText(u: SantaUser) {
     const first = u.name.trim().split(/\s+/)[0];
-    const body = [
+    return [
       `Hi ${first},`,
       '',
       "You're part of our Secret Santa this year! 🎅🎁",
       '',
-      "Open your personal link to find out who you'll be buying a gift for:",
-      this.linkFor(u.id),
+      `Sign in at: ${location.origin}`,
+      `Name: ${u.name}`,
+      `PIN: ${u.pin ?? ''}`,
       '',
-      `Or go to ${location.origin} and enter your secret code:`,
-      u.id,
-      '',
-      'Please keep your link, your code and your giftee a secret. 🤫',
+      'After signing in you will see your assigned child, can assign them a secret task, and view everyone’s tasks.',
+      'Please keep your PIN and your assigned child a secret! 🤫',
       '',
       'Happy holidays!',
     ].join(LINE_BREAK);
-    return { to: u.email, subject: '🎅 Your Secret Santa link', body };
+  }
+
+  private invitation(u: SantaUser) {
+    return { to: u.email ?? '', subject: '🎅 Your Secret Santa login PIN', body: this.inviteText(u) };
   }
 
   /** mailto: link: opens the computer's default mail app. */
@@ -243,11 +278,6 @@ export class AdminPage implements OnInit {
     const m = this.invitation(u);
     const e = encodeURIComponent;
     return `https://mail.google.com/mail/?view=cm&fs=1&to=${e(m.to)}&su=${e(m.subject)}&body=${e(m.body)}`;
-  }
-
-  /** Personal link that opens the gift automatically. */
-  linkFor(id: string) {
-    return `${location.origin}/reveal/${id}`;
   }
 
   async copy(text: string, key: string) {

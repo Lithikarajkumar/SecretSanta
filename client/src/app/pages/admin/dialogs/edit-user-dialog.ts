@@ -8,7 +8,7 @@ import { Router } from '@angular/router';
 import { ApiService, SantaUser } from '../../../core/api.service';
 import { DIALOG_STYLES, dialogError } from './shared';
 
-/** Edit a person's name and email. Closes with a success message. */
+/** Edit a person's name, PIN, and optional email. Closes with a success message. */
 @Component({
   selector: 'app-edit-user-dialog',
   imports: [FormsModule, MatDialogModule, MatFormFieldModule, MatInputModule, MatButtonModule],
@@ -27,8 +27,13 @@ import { DIALOG_STYLES, dialogError } from './shared';
             <mat-error>Name is required</mat-error>
           </mat-form-field>
           <mat-form-field appearance="outline" subscriptSizing="dynamic">
-            <mat-label>Email</mat-label>
-            <input matInput type="email" name="email" [(ngModel)]="email" required email maxlength="254" autocomplete="off" />
+            <mat-label>Login PIN (4–20 characters)</mat-label>
+            <input matInput name="pin" [(ngModel)]="pin" required minlength="4" maxlength="20" autocomplete="off" />
+            <mat-error>PIN must be 4–20 characters</mat-error>
+          </mat-form-field>
+          <mat-form-field appearance="outline" subscriptSizing="dynamic">
+            <mat-label>Email (optional)</mat-label>
+            <input matInput type="email" name="email" [(ngModel)]="email" email maxlength="254" autocomplete="off" />
             <mat-error>Enter a valid email</mat-error>
           </mat-form-field>
         </div>
@@ -49,18 +54,20 @@ export class EditUserDialog {
   protected data = inject<SantaUser>(MAT_DIALOG_DATA);
 
   protected name = this.data.name;
-  protected email = this.data.email;
+  protected pin = this.data.pin ?? '';
+  protected email = this.data.email ?? '';
   protected saving = signal(false);
   protected error = signal('');
 
   async save() {
     const name = this.name.trim();
+    const pin = this.pin.trim();
     const email = this.email.trim();
-    if (!name || !email || this.saving()) return;
+    if (!name || pin.length < 4 || this.saving()) return;
     this.saving.set(true);
     this.error.set('');
     try {
-      await this.api.updateUser(this.data.id, { name, email });
+      await this.api.updateUser(this.data.id, { name, pin, email: email || null });
       this.ref.close(`Saved ${name}.`);
     } catch (e) {
       dialogError(e, this.ref, this.router, this.error);

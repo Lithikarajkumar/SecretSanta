@@ -1,138 +1,338 @@
-<section class="wrap">
-  <div class="hero">
-    <p class="eyebrow script">Ho ho ho!</p>
-    @if (fromLink()) {
-      <h1>
-        A surprise is <span class="shine">waiting for you</span>@if (you()) {<span class="you">, <span class="shine">{{ you() }}</span>!</span>}
-      </h1>
-      <p class="lead">Santa left a little gift with your name on it. Let's unwrap who you'll be buying a present for!</p>
-    } @else if (you() && phase() === 'revealed') {
-      <h1>Merry Christmas, <span class="shine you">{{ you() }}</span>!</h1>
-      <p class="lead">Here's who you're buying a present for. Keep it secret!</p>
-    } @else {
-      <h1>Reveal your <span class="shine">Secret Santa</span></h1>
-      <p class="lead">Enter the secret code from your organizer to unwrap the name of the person you're buying a gift for.</p>
-    }
-  </div>
+@if (checkingSession()) {
+  <section class="wrap">
+    <div class="stage">
+      <app-santa class="santa" />
+      <div class="card">
+        <app-holly class="holly" />
+        <div class="loading" role="status" aria-live="polite">
+          <p class="line">Checking Santa's list…</p>
+          <div class="dots" aria-hidden="true"><i></i><i></i><i></i></div>
+        </div>
+      </div>
+    </div>
+  </section>
+} @else if (!loggedIn()) {
+  <section class="wrap">
+    <div class="hero">
+      <p class="eyebrow script">Ho ho ho!</p>
+      <h1>Sign in to <span class="shine">Secret Santa</span></h1>
+      <p class="lead">
+        Select your name and enter your PIN to see your assigned child, give them a secret task, and view everyone's tasks.
+      </p>
+    </div>
 
-  <div class="stage">
-    <app-santa class="santa" [cheer]="phase() === 'revealed'" />
+    <div class="stage">
+      <app-santa class="santa" />
 
-    <div class="card">
-      <app-holly class="holly" />
+      <div class="card">
+        <app-holly class="holly" />
+        <form (ngSubmit)="login()" novalidate class="login-form">
+          @if (loginError()) {
+            <div class="alert error" role="alert">🎄 {{ loginError() }}</div>
+          }
 
-      <div
-        class="gift"
-        [class.idle]="phase() === 'idle'"
-        [class.shaking]="phase() === 'loading'"
-        [class.open]="phase() === 'opening' || phase() === 'revealed'"
-        aria-hidden="true"
-      >
-        @if (phase() === 'loading') {
-          <div class="halo"></div>
-          <div class="orbit">
-            @for (o of orbit; track $index) {
-              <i [style.--a]="o.angle + 'deg'" [style.animation-delay.ms]="o.delay">✦</i>
+          @if (rosterLoading()) {
+            <p class="muted">Loading participant names…</p>
+          } @else if (roster().length === 0) {
+            <div class="alert ok" role="status">
+              ☃️ No names have been added yet. Ask the organizer to add participants in the Admin dashboard first.
+            </div>
+          } @else {
+            <div class="field">
+              <label for="userId">Your name</label>
+              <select id="userId" name="userId" required [(ngModel)]="selectedUserId">
+                <option value="" disabled>Select your name…</option>
+                @for (p of roster(); track p.id) {
+                  <option [value]="p.id">{{ p.name }}</option>
+                }
+              </select>
+            </div>
+
+            <div class="field">
+              <label for="pin">Your PIN</label>
+              <div class="pin-wrap">
+                <input
+                  id="pin"
+                  name="pin"
+                  [type]="showPin() ? 'text' : 'password'"
+                  autocomplete="current-password"
+                  placeholder="Enter your PIN"
+                  maxlength="20"
+                  required
+                  [(ngModel)]="pin"
+                />
+                <button
+                  type="button"
+                  class="pin-toggle"
+                  (click)="showPin.set(!showPin())"
+                  [attr.aria-label]="showPin() ? 'Hide PIN' : 'Show PIN'"
+                  [attr.aria-pressed]="showPin()"
+                >
+                  {{ showPin() ? 'Hide' : 'Show' }}
+                </button>
+              </div>
+            </div>
+
+            <button class="btn primary wide" type="submit" [disabled]="signingIn() || !selectedUserId || !pin.trim()">
+              {{ signingIn() ? 'Signing in…' : '🎁 Sign in' }}
+            </button>
+          }
+
+          <p class="admin-hint muted">
+            Organizer? <a routerLink="/login">Admin sign-in →</a>
+          </p>
+        </form>
+      </div>
+    </div>
+  </section>
+} @else {
+  <section class="portal">
+    <div class="portal-head">
+      <div>
+        <p class="eyebrow script">Merry Christmas!</p>
+        <h1>Welcome, <span class="shine">{{ me()?.name }}</span></h1>
+      </div>
+      <div class="portal-actions">
+        <button type="button" class="btn ghost small" (click)="signOut()">Sign out</button>
+      </div>
+    </div>
+
+    <div class="portal-grid">
+      <!-- Left column: Assigned child + assign task -->
+      <div class="card child-card">
+        <app-holly class="holly" />
+
+        <div
+          class="gift"
+          [class.idle]="phase() === 'idle'"
+          [class.shaking]="phase() === 'loading'"
+          [class.open]="phase() === 'opening' || phase() === 'revealed'"
+          aria-hidden="true"
+        >
+          @if (phase() === 'loading') {
+            <div class="halo"></div>
+            <div class="orbit">
+              @for (o of orbit; track $index) {
+                <i [style.--a]="o.angle + 'deg'" [style.animation-delay.ms]="o.delay">✦</i>
+              }
+            </div>
+          } @else {
+            <span class="sparkle s1">✦</span><span class="sparkle s2">✧</span><span class="sparkle s3">✦</span>
+          }
+          <div class="lid"><span class="bow"></span></div>
+          <div class="box">
+            @if (phase() === 'opening' || phase() === 'revealed') {
+              <span class="mouth"></span>
             }
           </div>
-        } @else {
-          <span class="sparkle s1">✦</span><span class="sparkle s2">✧</span><span class="sparkle s3">✦</span>
-        }
-        <div class="lid"><span class="bow"></span></div>
-        <div class="box">
           @if (phase() === 'opening' || phase() === 'revealed') {
-            <span class="mouth"></span>
+            <div class="rays"></div>
+            <div class="glow"></div>
+            <div class="rise">
+              @for (r of rise; track $index) {
+                <i [style.--dx]="r.dx + 'px'" [style.animation-delay.ms]="800 + r.delay" [style.font-size.rem]="r.size">✦</i>
+              }
+            </div>
+            <div class="confetti">
+              @for (c of confetti; track $index) {
+                <i
+                  [class.star]="c.star"
+                  [style.--x]="c.x + 'px'"
+                  [style.--y]="c.y + 'px'"
+                  [style.--r]="c.r + 'deg'"
+                  [style.color]="c.color"
+                  [style.background]="c.star ? 'none' : c.color"
+                  [style.animation-delay.ms]="c.delay"
+                >{{ c.star ? '★' : '' }}</i>
+              }
+            </div>
           }
         </div>
-        @if (phase() === 'opening' || phase() === 'revealed') {
-          <div class="rays"></div>
-          <div class="glow"></div>
-          <div class="rise">
-            @for (r of rise; track $index) {
-              <i [style.--dx]="r.dx + 'px'" [style.animation-delay.ms]="800 + r.delay" [style.font-size.rem]="r.size">✦</i>
-            }
+
+        @if (phase() === 'loading' || phase() === 'opening') {
+          <div class="loading" role="status" aria-live="polite">
+            <p class="line">{{ phase() === 'opening' ? 'Ta-da! ✨' : line() }}</p>
+            <div class="dots" aria-hidden="true"><i></i><i></i><i></i></div>
           </div>
-          <div class="confetti">
-            @for (c of confetti; track $index) {
-              <i
-                [class.star]="c.star"
-                [style.--x]="c.x + 'px'"
-                [style.--y]="c.y + 'px'"
-                [style.--r]="c.r + 'deg'"
-                [style.color]="c.color"
-                [style.background]="c.star ? 'none' : c.color"
-                [style.animation-delay.ms]="c.delay"
-              >{{ c.star ? '★' : '' }}</i>
+        } @else if (phase() === 'revealed' && assignedChild(); as child) {
+          <div class="result" role="status" aria-live="polite">
+            <p class="lead-in">Your assigned child is</p>
+            <div class="tag">
+              <span class="hole"></span>
+              <span class="to script">To:</span>
+              <span class="name">{{ child.name }}!</span>
+            </div>
+            <p class="muted hush">Shh… keep it secret that you're their Santa! 🤫</p>
+
+            @if (clue(); as c) {
+              @if (!c.drawn || c.title || c.quote) {
+                <div class="clue">
+                  <p class="clue-head">🕵️ A clue about <em>your</em> Secret Santa</p>
+                  @if (!c.drawn) {
+                    <p class="clue-wait">Your Secret Santa hasn't logged in to draw yet. Check back later!</p>
+                  } @else {
+                    @if (c.title) {
+                      <p class="clue-title">They're known as <strong>“{{ c.title }}”</strong></p>
+                    }
+                    @if (c.quote) {
+                      <blockquote class="clue-quote">“{{ c.quote }}”</blockquote>
+                    }
+                  }
+                </div>
+              }
             }
+
+            <hr class="divider" />
+
+            <div class="assign-box">
+              <h2>🎯 Assign a task to {{ child.name }}</h2>
+              <p class="muted assign-note">
+                Everyone logged in will see the task and that it's for <strong>{{ child.name }}</strong>, while who assigned it stays secret (only the admin knows).
+              </p>
+
+              @if (taskNotice(); as n) {
+                <div class="alert" [class.ok]="n.kind === 'ok'" [class.error]="n.kind === 'error'" role="status">
+                  {{ n.text }}
+                </div>
+              }
+
+              @if (myTask(); as task) {
+                @if (!editingTask()) {
+                  <div class="saved-task">
+                    <div class="saved-task-head">
+                      <span class="badge-ok">Assigned task</span>
+                      <span class="muted small-date">Updated {{ task.updatedAt | date: 'short' }}</span>
+                    </div>
+                    <p class="saved-task-text">{{ task.description }}</p>
+                    <div class="task-btn-row">
+                      <button type="button" class="btn outline small" (click)="startEditTask()" [disabled]="savingTask()">
+                        ✏️ Edit / replace task
+                      </button>
+                      <button type="button" class="btn outline small danger-text" (click)="removeTask()" [disabled]="savingTask()">
+                        🗑️ Remove
+                      </button>
+                    </div>
+                  </div>
+                } @else {
+                  <form (ngSubmit)="saveTask()" class="task-form" novalidate>
+                    <div class="field">
+                      <label for="taskInput">Edit task for {{ child.name }}</label>
+                      <textarea
+                        id="taskInput"
+                        name="taskInput"
+                        rows="3"
+                        maxlength="300"
+                        required
+                        placeholder="e.g. Wear a festive holiday hat to the party!"
+                        [(ngModel)]="taskDraft"
+                      ></textarea>
+                      <span class="char-count muted">{{ taskDraft.trim().length }}/300</span>
+                    </div>
+                    <div class="task-btn-row">
+                      <button type="submit" class="btn primary" [disabled]="savingTask() || !taskDraft.trim()">
+                        {{ savingTask() ? 'Saving…' : '💾 Save updated task' }}
+                      </button>
+                      <button type="button" class="btn outline" (click)="cancelEditTask()" [disabled]="savingTask()">
+                        Cancel
+                      </button>
+                    </div>
+                  </form>
+                }
+              } @else {
+                <form (ngSubmit)="saveTask()" class="task-form" novalidate>
+                  <div class="field">
+                    <label for="taskInput">Write one fun task for {{ child.name }}</label>
+                    <textarea
+                      id="taskInput"
+                      name="taskInput"
+                      rows="3"
+                      maxlength="300"
+                      required
+                      placeholder="e.g. Sing a Christmas carol before opening your gift!"
+                      [(ngModel)]="taskDraft"
+                    ></textarea>
+                    <span class="char-count muted">{{ taskDraft.trim().length }}/300</span>
+                  </div>
+                  <button type="submit" class="btn primary wide" [disabled]="savingTask() || !taskDraft.trim()">
+                    {{ savingTask() ? 'Assigning…' : '🎯 Assign task to ' + child.name }}
+                  </button>
+                </form>
+              }
+            </div>
+          </div>
+        } @else {
+          <div class="idle-reveal">
+            @if (revealError()) {
+              <div class="alert error" role="alert">🎄 {{ revealError() }}</div>
+            } @else {
+              <p class="muted">Ready to find out who your assigned child is?</p>
+            }
+            <button type="button" class="btn primary wide" (click)="revealChild()">
+              🎁 Reveal my assigned child
+            </button>
           </div>
         }
       </div>
 
-      @if (phase() === 'revealed') {
-        <div class="result" role="status" aria-live="polite">
-          <p class="lead-in">You are the Secret Santa for</p>
-          <div class="tag">
-            <span class="hole"></span>
-            <span class="to script">To:</span>
-            <span class="name">{{ giftee() }}!</span>
+      <!-- Right column: Shared Task Board -->
+      <div class="card board-card">
+        <div class="board-head">
+          <div>
+            <h2>📋 Task Board</h2>
+            <p class="muted board-sub">Tasks assigned across the group. Assignees are public; Santas remain secret.</p>
           </div>
-          <p class="muted hush">Shh… keep it secret, keep it merry. 🤫</p>
-          @if (clue(); as c) {
-            <!-- Hidden when your Santa has no title or quote to share. -->
-            @if (!c.drawn || c.title || c.quote) {
-            <div class="clue">
-              <p class="clue-head">🕵️ A clue about <em>your</em> Secret Santa</p>
-              @if (!c.drawn) {
-                <p class="clue-wait">Your Secret Santa hasn't drawn yet. Open your link again later to get a clue.</p>
-              } @else {
-                @if (c.title) {
-                  <p class="clue-title">They're known as <strong>“{{ c.title }}”</strong></p>
-                }
-                @if (c.quote) {
-                  <blockquote class="clue-quote">“{{ c.quote }}”</blockquote>
-                }
-              }
-            </div>
+          <button type="button" class="btn outline small" (click)="loadTasks()" [disabled]="tasksLoading()">
+            {{ tasksLoading() ? 'Refreshing…' : '↻ Refresh' }}
+          </button>
+        </div>
+
+        <div class="filter-pills" role="tablist" aria-label="Filter tasks">
+          <button
+            type="button"
+            class="pill"
+            [class.active]="taskFilter() === 'all'"
+            (click)="taskFilter.set('all')"
+          >
+            All tasks ({{ tasks().length }})
+          </button>
+          <button
+            type="button"
+            class="pill"
+            [class.active]="taskFilter() === 'mine'"
+            (click)="taskFilter.set('mine')"
+          >
+            Assigned to me ({{ myAssignedTasksCount() }})
+          </button>
+        </div>
+
+        @if (tasksError()) {
+          <div class="alert error" role="alert">{{ tasksError() }}</div>
+        }
+
+        @if (tasksLoading() && tasks().length === 0) {
+          <p class="muted empty-board">Loading tasks…</p>
+        } @else if (filteredTasks().length === 0) {
+          <p class="muted empty-board">
+            {{ taskFilter() === 'mine' ? 'No tasks have been assigned to you yet!' : '☃️ No tasks have been assigned yet. Be the first!' }}
+          </p>
+        } @else {
+          <ul class="task-list">
+            @for (t of filteredTasks(); track t.id) {
+              <li class="task-item" [class.mine]="t.assigneeId === me()?.id">
+                <div class="task-item-top">
+                  <span class="assignee-pill">
+                    🎁 For: <strong>{{ t.assigneeName }}</strong>
+                  </span>
+                  @if (t.assigneeId === me()?.id) {
+                    <span class="for-you">For you! 🎄</span>
+                  }
+                </div>
+                <p class="task-desc">{{ t.description }}</p>
+              </li>
             }
-          }
-          <button type="button" class="btn outline" (click)="done()">{{ fromLink() ? '🏠 Back to home' : 'Done' }}</button>
-        </div>
-      } @else if (phase() === 'loading' || phase() === 'opening') {
-        <div class="loading" role="status" aria-live="polite">
-          <p class="line">{{ phase() === 'opening' ? 'Ta-da! ✨' : line() }}</p>
-          <div class="dots" aria-hidden="true"><i></i><i></i><i></i></div>
-        </div>
-      } @else if (fromLink()) {
-        <div class="link-error">
-          <div class="alert error" role="alert">🎄 {{ error() || 'Something went wrong. Please try again.' }}</div>
-          <div class="link-actions">
-            <button type="button" class="btn primary" (click)="reveal()">↻ Try again</button>
-            <a routerLink="/" class="btn outline">Enter my code instead</a>
-          </div>
-        </div>
-      } @else {
-        <form (ngSubmit)="reveal()" novalidate>
-          @if (error()) {
-            <div class="alert error" role="alert">🎄 {{ error() }}</div>
-          }
-          <div class="field">
-            <label for="code">Enter your secret code</label>
-            <input
-              #codeInput
-              id="code"
-              name="code"
-              type="text"
-              autocomplete="off"
-              autocapitalize="off"
-              spellcheck="false"
-              placeholder="Paste your 24-character code"
-              maxlength="100"
-              [(ngModel)]="entered"
-            />
-          </div>
-          <button class="btn primary wide" type="submit" [disabled]="!entered.trim()">🎁&nbsp; Reveal</button>
-        </form>
-      }
+          </ul>
+        }
+      </div>
     </div>
-  </div>
-</section>
+  </section>
+}

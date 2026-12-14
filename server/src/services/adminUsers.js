@@ -2,6 +2,7 @@
 
 const { Types } = require('mongoose');
 const { SantaUser } = require('../models/SantaUser');
+const { Task } = require('../models/Task');
 
 /**
  * Admin operations. Rule: a santaKey is only ever changed by an explicit admin
@@ -18,15 +19,32 @@ class AdminError extends Error {
 
 const isDuplicateKey = (err) => err && err.code === 11000;
 
+function duplicateMessage(err) {
+  if (err && err.keyPattern && err.keyPattern.name) {
+    return 'Someone with that name is already registered.';
+  }
+  return 'Someone with that email is already registered.';
+}
+
 async function updateUser(id, fields) {
   const set = {};
-  for (const k of ['name', 'email', 'funnyTitle', 'guessQuote']) if (fields[k] !== undefined) set[k] = fields[k];
+  const unset = {};
+  for (const k of ['name', 'pin', 'funnyTitle', 'guessQuote']) {
+    if (fields[k] !== undefined) set[k] = fields[k];
+  }
+  if (fields.email !== undefined) {
+    if (fields.email === null || fields.email === '') unset.email = 1;
+    else set.email = fields.email;
+  }
+  const update = {};
+  if (Object.keys(set).length) update.$set = set;
+  if (Object.keys(unset).length) update.$unset = unset;
   try {
-    const u = await SantaUser.findByIdAndUpdate(id, { $set: set }, { returnDocument: 'after', runValidators: true }).lean();
+    const u = await SantaUser.findByIdAndUpdate(id, update, { returnDocument: 'after', runValidators: true }).lean();
     if (!u) throw new AdminError(404, 'That person no longer exists.');
     return u;
   } catch (err) {
-    if (isDuplicateKey(err)) throw new AdminError(409, 'Someone with that email is already registered.');
+    if (isDuplicateKey(err)) throw new AdminError(409, duplicateMessage(err));
     throw err;
   }
 }
@@ -44,6 +62,7 @@ async function deleteUser(id) {
     );
   }
   await SantaUser.deleteOne({ _id: u._id });
+  await Task.deleteMany({ $or: [{ santaId: u._id }, { assigneeId: u._id }] });
   return { deleted: u.name };
 }
 
@@ -60,6 +79,7 @@ async function changeSantaKey(id, gifteeId) {
 
   if (!gifteeId) {
     await SantaUser.updateOne({ _id: me._id }, { $unset: { santaKey: 1 } });
+    await Task.deleteOne({ santaId: me._id });
     return { santaKey: null, gifteeName: null };
   }
 
@@ -83,18 +103,23 @@ async function changeSantaKey(id, gifteeId) {
     if (isDuplicateKey(err)) throw (await taken()) || new AdminError(409, `${giftee.name} was just taken. Pick someone else.`);
     throw err;
   }
+  if (!me.santaKey || !me.santaKey.equals(target)) {
+    await Task.deleteOne({ santaId: me._id });
+  }
   return { santaKey: String(target), gifteeName: giftee.name };
 }
 
-/** Admin-only: remove every santaKey so everyone reveals again from scratch. */
+/** Admin-only: remove every santaKey (and tasks) so everyone reveals again from scratch. */
 async function resetAllSantaKeys() {
   const r = await SantaUser.updateMany({ santaKey: { $exists: true } }, { $unset: { santaKey: 1 } });
+  await Task.deleteMany({});
   return { cleared: r.modifiedCount };
 }
 
-/** Admin-only: remove every person (and so every code, link and santaKey). */
+/** Admin-only: remove every person and every task. */
 async function deleteAllUsers() {
   const r = await SantaUser.deleteMany({});
+  await Task.deleteMany({});
   return { deleted: r.deletedCount };
 }
 

@@ -8,6 +8,7 @@ const request = require('supertest');
 const { Types } = require('mongoose');
 const { createApp } = require('../src/app');
 const { SantaUser, randomObjectId } = require('../src/models/SantaUser');
+const { Task } = require('../src/models/Task');
 const { Setting } = require('../src/models/Setting');
 const adminUsers = require('../src/services/adminUsers');
 const { testConfig, q } = require('./helpers');
@@ -38,16 +39,16 @@ describe('security basics', () => {
   });
 
   test('POST without a matching Origin is rejected (CSRF)', async () => {
-    const res = await request(app).post('/api/reveal').set('Origin', 'https://evil.example').send({ code: 'x' });
+    const res = await request(app).post('/api/participant/login').set('Origin', 'https://evil.example').send({ userId: 'x', pin: '1234' });
     expect(res.status).toBe(403);
   });
 
   test('malformed JSON gets a clean 400', async () => {
     const res = await request(app)
-      .post('/api/reveal')
+      .post('/api/participant/login')
       .set('Origin', ORIGIN)
       .set('Content-Type', 'application/json')
-      .send('{"code":');
+      .send('{"pin":');
     expect(res.status).toBe(400);
     expect(res.text).not.toMatch(/at .*\.js/);
   });
@@ -57,7 +58,7 @@ describe('security basics', () => {
     jest.spyOn(SantaUser, 'find').mockImplementation(() => {
       throw new Error('boom /secret/path.js');
     });
-    const res = await request(app).post('/api/reveal').set('Origin', ORIGIN).send({ code: String(randomObjectId()) });
+    const res = await request(app).get('/api/participant/roster');
     expect(res.status).toBe(500);
     expect(JSON.stringify(res.body)).not.toMatch(/boom|secret|\.js/);
   });
@@ -127,36 +128,37 @@ describe('two admins', () => {
 });
 
 describe('admin users', () => {
-  test('lists users with secret codes, santaKey and giftee name', async () => {
+  test('lists users with PINs, santaKey and giftee name', async () => {
     const cookie = await login();
     const a = randomObjectId();
     const b = randomObjectId();
     jest.spyOn(SantaUser, 'find').mockReturnValue(
       q([
-        { _id: a, name: 'Alice', email: 'a@x.io', santaKey: b, funnyTitle: 'Pixel Pandit', guessQuote: 'Guess me' },
-        { _id: b, name: 'Bob', email: 'b@x.io' },
+        { _id: a, name: 'Alice', email: 'a@x.io', pin: '1234', santaKey: b, funnyTitle: 'Pixel Pandit', guessQuote: 'Guess me' },
+        { _id: b, name: 'Bob', pin: '5678' },
       ])
     );
     const res = await request(app).get('/api/admin/users').set('Cookie', cookie);
     expect(res.status).toBe(200);
     expect(res.body).toEqual([
-      { id: String(a), name: 'Alice', email: 'a@x.io', funnyTitle: 'Pixel Pandit', guessQuote: 'Guess me', santaKey: String(b), gifteeName: 'Bob' },
-      { id: String(b), name: 'Bob', email: 'b@x.io', funnyTitle: null, guessQuote: null, santaKey: null, gifteeName: null },
+      { id: String(a), name: 'Alice', email: 'a@x.io', pin: '1234', funnyTitle: 'Pixel Pandit', guessQuote: 'Guess me', santaKey: String(b), gifteeName: 'Bob' },
+      { id: String(b), name: 'Bob', email: null, pin: '5678', funnyTitle: null, guessQuote: null, santaKey: null, gifteeName: null },
     ]);
   });
 
-  test('adds a user', async () => {
+  test('adds a user with name only or optional email and pin', async () => {
     const cookie = await login();
     const id = randomObjectId();
-    const create = jest.spyOn(SantaUser, 'create').mockResolvedValue({ _id: id, name: 'Bob', email: 'bob@x.io' });
+    const create = jest.spyOn(SantaUser, 'create').mockResolvedValue({ _id: id, name: 'Bob', email: 'bob@x.io', pin: '4321' });
     const res = await request(app)
       .post('/api/admin/users')
       .set('Origin', ORIGIN)
       .set('Cookie', cookie)
-      .send({ name: '  Bob ', email: ' BOB@x.io ' });
+      .send({ name: '  Bob ', email: ' BOB@x.io ', pin: ' 4321 ' });
     expect(res.status).toBe(201);
-    expect(create).toHaveBeenCalledWith({ name: 'Bob', email: 'bob@x.io' });
+    expect(create).toHaveBeenCalledWith({ name: 'Bob', email: 'bob@x.io', pin: '4321' });
     expect(res.body.id).toBe(String(id));
+    expect(res.body.pin).toBe('4321');
   });
 
   test('accepts optional funnyTitle and guessQuote, and limits their length', async () => {
@@ -164,29 +166,35 @@ describe('admin users', () => {
     const id = randomObjectId();
     const create = jest
       .spyOn(SantaUser, 'create')
-      .mockResolvedValue({ _id: id, name: 'Bob', email: 'bob@x.io', funnyTitle: 'Score Doctor', guessQuote: 'Hi' });
+      .mockResolvedValue({ _id: id, name: 'Bob', email: 'bob@x.io', pin: '9999', funnyTitle: 'Score Doctor', guessQuote: 'Hi' });
     const send = (body) => request(app).post('/api/admin/users').set('Origin', ORIGIN).set('Cookie', cookie).send(body);
     const res = await send({ name: 'Bob', email: 'bob@x.io', funnyTitle: ' Score Doctor ', guessQuote: 'Hi' });
     expect(res.status).toBe(201);
     expect(create).toHaveBeenCalledWith({ name: 'Bob', email: 'bob@x.io', funnyTitle: 'Score Doctor', guessQuote: 'Hi' });
-    expect(res.body).toEqual({ id: String(id), name: 'Bob', email: 'bob@x.io', funnyTitle: 'Score Doctor', guessQuote: 'Hi' });
+    expect(res.body).toEqual({ id: String(id), name: 'Bob', email: 'bob@x.io', pin: '9999', funnyTitle: 'Score Doctor', guessQuote: 'Hi' });
     expect((await send({ name: 'Bob', email: 'b2@x.io', funnyTitle: 'x'.repeat(101) })).status).toBe(400);
     expect((await send({ name: 'Bob', email: 'b2@x.io', guessQuote: 'x'.repeat(501) })).status).toBe(400);
   });
 
-  test('validates name and email', async () => {
+  test('validates name, optional email, and optional pin', async () => {
     const cookie = await login();
     const send = (body) => request(app).post('/api/admin/users').set('Origin', ORIGIN).set('Cookie', cookie).send(body);
     expect((await send({ name: '', email: 'a@x.io' })).status).toBe(400);
     expect((await send({ name: 'A', email: 'not-an-email' })).status).toBe(400);
+    expect((await send({ name: 'A', pin: '123' })).status).toBe(400);
     expect((await send({ name: { $gt: '' }, email: 'a@x.io' })).status).toBe(400);
   });
 
-  test('duplicate email gives a friendly 409', async () => {
+  test('duplicate email or name gives a friendly 409', async () => {
     const cookie = await login();
-    jest.spyOn(SantaUser, 'create').mockRejectedValue(Object.assign(new Error('dup'), { code: 11000 }));
+    jest.spyOn(SantaUser, 'create').mockRejectedValueOnce(Object.assign(new Error('dup'), { code: 11000 }));
     const res = await request(app).post('/api/admin/users').set('Origin', ORIGIN).set('Cookie', cookie).send({ name: 'A', email: 'a@x.io' });
     expect(res.status).toBe(409);
+
+    jest.spyOn(SantaUser, 'create').mockRejectedValueOnce(Object.assign(new Error('dup'), { code: 11000, keyPattern: { name: 1 } }));
+    const res2 = await request(app).post('/api/admin/users').set('Origin', ORIGIN).set('Cookie', cookie).send({ name: 'A' });
+    expect(res2.status).toBe(409);
+    expect(res2.body.error).toMatch(/name/);
   });
 });
 
@@ -288,75 +296,183 @@ describe('edit, delete and santaKey change', () => {
   });
 });
 
-describe('reveal', () => {
-  const reveal = (code) => request(app).post('/api/reveal').set('Origin', ORIGIN).send({ code });
-
-  test.each(['', 'nope', 'abcdefghijkl', 'zz'.repeat(12), '{"$ne":null}'])('invalid code %p gets a friendly 404', async (code) => {
-    const find = jest.spyOn(SantaUser, 'find');
-    const res = await reveal(code);
-    expect(res.status).toBe(404);
-    expect(res.body.error).toMatch(/couldn't find/);
-    expect(find).not.toHaveBeenCalled();
-  });
-
-  test('non-string code is rejected', async () => {
-    const res = await request(app).post('/api/reveal').set('Origin', ORIGIN).send({ code: { $ne: null } });
-    expect(res.status).toBe(400);
-  });
-
-  test('unknown but well-formed code gets the same 404', async () => {
-    jest.spyOn(SantaUser, 'find').mockReturnValue(q([{ _id: randomObjectId() }]));
-    const res = await reveal(String(randomObjectId()));
-    expect(res.status).toBe(404);
-    expect(res.body.error).toMatch(/couldn't find/);
-  });
-
-  test('existing assignment is returned unchanged; no clue while the switch is off', async () => {
-    const me = randomObjectId();
-    const giftee = randomObjectId();
-    jest.spyOn(SantaUser, 'find').mockReturnValue(q([{ _id: me, santaKey: giftee }, { _id: giftee }]));
-    const findById = jest
-      .spyOn(SantaUser, 'findById')
-      .mockReturnValueOnce(q({ _id: giftee, name: 'Carla' }))
-      .mockReturnValueOnce(q({ name: '  Dan Van Brown ' }));
-    jest.spyOn(Setting, 'findById').mockReturnValue(q(null)); // switch never set: off
-    const findOne = jest.spyOn(SantaUser, 'findOne');
-    const update = jest.spyOn(SantaUser, 'findOneAndUpdate');
-    const res = await reveal(String(me).toUpperCase());
+describe('participant auth, reveal & tasks', () => {
+  async function participantLogin(userId, pin, targetApp = app) {
+    jest.spyOn(SantaUser, 'findById').mockReturnValueOnce(q({ _id: userId, name: 'Alice', pin }));
+    const res = await request(targetApp).post('/api/participant/login').set('Origin', ORIGIN).send({ userId: String(userId), pin });
     expect(res.status).toBe(200);
-    expect(res.body).toEqual({ you: 'Dan', name: 'Carla', clue: null });
-    expect(findOne).not.toHaveBeenCalled(); // the Santa is not even looked up
-    // My own record: only the name is read, and only the first name is sent.
-    expect(String(findById.mock.calls[1][0])).toBe(String(me));
-    expect(findById.mock.calls[1][1]).toEqual({ _id: 0, name: 1 });
-    expect(update).not.toHaveBeenCalled();
+    return res.headers['set-cookie'][0].split(';')[0];
+  }
+
+  test('roster returns only id and name (never PIN, email, or santaKey)', async () => {
+    const a = randomObjectId();
+    const find = jest.spyOn(SantaUser, 'find').mockReturnValue(q([{ _id: a, name: 'Alice' }]));
+    const res = await request(app).get('/api/participant/roster');
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual([{ id: String(a), name: 'Alice' }]);
+    expect(find.mock.calls[0][1]).toEqual({ _id: 1, name: 1 });
   });
 
-  test("with the switch on, the clue gives my Santa's title and quote, or says nobody has drawn me yet", async () => {
+  test('participant login checks PIN, sets HttpOnly cookie, and invalidates if PIN changes', async () => {
+    const a = randomObjectId();
+    jest.spyOn(SantaUser, 'findById').mockReturnValueOnce(q({ _id: a, name: 'Alice', pin: '1234' }));
+    const bad = await request(app).post('/api/participant/login').set('Origin', ORIGIN).send({ userId: String(a), pin: '0000' });
+    expect(bad.status).toBe(401);
+
+    const cookie = await participantLogin(a, '1234');
+    expect(cookie).toMatch(/^ss_user=/);
+
+    // If PIN changes in DB, existing session cookie is immediately rejected.
+    jest.spyOn(SantaUser, 'findById').mockReturnValueOnce(q({ _id: a, name: 'Alice', pin: '9999' }));
+    const stale = await request(app).get('/api/participant/me').set('Cookie', cookie);
+    expect(stale.status).toBe(401);
+  });
+
+  test('logged-in participant sees assigned child, clue, and own task', async () => {
     const me = randomObjectId();
     const giftee = randomObjectId();
-    jest.spyOn(SantaUser, 'find').mockReturnValue(q([{ _id: me, santaKey: giftee }, { _id: giftee, santaKey: me }]));
-    jest.spyOn(SantaUser, 'findById').mockReturnValue(q({ _id: giftee, name: 'Carla' }));
-    jest.spyOn(Setting, 'findById').mockReturnValue(q({ _id: 'app', showQuoteClue: true }));
-    const findOne = jest
-      .spyOn(SantaUser, 'findOne')
-      .mockReturnValue(q({ funnyTitle: 'Score Doctor', guessQuote: 'Guess me' }));
-    let res = await reveal(String(me));
-    expect(res.body).toEqual({ you: 'Carla', name: 'Carla', clue: { drawn: true, title: 'Score Doctor', quote: 'Guess me' } });
-    // The Santa is looked up by who holds my code as santaKey; name/email/_id are never selected.
-    expect(String(findOne.mock.calls[0][0].santaKey)).toBe(String(me));
-    expect(findOne.mock.calls[0][1]).toEqual({ _id: 0, funnyTitle: 1, guessQuote: 1 });
-    findOne.mockReturnValue(q(null));
-    res = await reveal(String(me));
-    expect(res.body.clue).toEqual({ drawn: false, title: null, quote: null });
+    const cookie = await participantLogin(me, '1234');
+
+    jest
+      .spyOn(SantaUser, 'findById')
+      .mockReturnValueOnce(q({ _id: me, name: 'Alice', pin: '1234', santaKey: giftee })) // requireParticipant
+      .mockReturnValueOnce(q({ _id: giftee, name: 'Carla' })); // child lookup
+    jest.spyOn(Task, 'findOne').mockReturnValueOnce(q({ _id: randomObjectId(), description: 'Wear a Santa hat', updatedAt: '2026-12-14T00:00:00.000Z' }));
+    jest.spyOn(Setting, 'findById').mockReturnValueOnce(q({ _id: 'app', showQuoteClue: true }));
+    jest.spyOn(SantaUser, 'findOne').mockReturnValueOnce(q({ funnyTitle: 'Score Doctor', guessQuote: 'Guess me' }));
+
+    const res = await request(app).get('/api/participant/me').set('Cookie', cookie);
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({
+      user: { id: String(me), name: 'Alice' },
+      assignedChild: { id: String(giftee), name: 'Carla' },
+      myTask: { id: expect.any(String), description: 'Wear a Santa hat', updatedAt: '2026-12-14T00:00:00.000Z' },
+      clue: { drawn: true, title: 'Score Doctor', quote: 'Guess me' },
+    });
   });
 
-  test('a lone user is told there is nobody to buy for', async () => {
+  test('participant reveal assigns child on first call', async () => {
     const me = randomObjectId();
-    jest.spyOn(SantaUser, 'find').mockReturnValue(q([{ _id: me }]));
-    const res = await reveal(String(me));
-    expect(res.status).toBe(409);
-    expect(res.body.code).toBe('no_giftees');
+    const giftee = randomObjectId();
+    const cookie = await participantLogin(me, '1234');
+
+    jest
+      .spyOn(SantaUser, 'findById')
+      .mockReturnValueOnce(q({ _id: me, name: 'Alice', pin: '1234' })) // requireParticipant
+      .mockReturnValueOnce(q({ _id: giftee, name: 'Bob' })) // revealFor -> nameOf
+      .mockReturnValueOnce(q({ _id: me, name: 'Alice', santaKey: giftee })) // updated me
+      .mockReturnValueOnce(q({ _id: giftee, name: 'Bob' })); // buildParticipantState -> child
+    jest.spyOn(SantaUser, 'find').mockReturnValueOnce(q([{ _id: me }, { _id: giftee }]));
+    jest.spyOn(SantaUser, 'findOneAndUpdate').mockReturnValueOnce(q({ _id: me }));
+    jest.spyOn(Task, 'findOne').mockReturnValueOnce(q(null));
+    jest.spyOn(Setting, 'findById').mockReturnValueOnce(q(null));
+
+    const res = await request(app).post('/api/participant/reveal').set('Origin', ORIGIN).set('Cookie', cookie);
+    expect(res.status).toBe(200);
+    expect(res.body.assignedChild).toEqual({ id: String(giftee), name: 'Bob' });
+    expect(res.body.myTask).toBeNull();
+  });
+
+  test('participant can assign/replace and delete one task for their assigned child', async () => {
+    const me = randomObjectId();
+    const giftee = randomObjectId();
+    const cookie = await participantLogin(me, '1234');
+
+    // Refused if santaKey not yet revealed.
+    jest.spyOn(SantaUser, 'findById').mockReturnValueOnce(q({ _id: me, name: 'Alice', pin: '1234' }));
+    const noChild = await request(app)
+      .put('/api/participant/task')
+      .set('Origin', ORIGIN)
+      .set('Cookie', cookie)
+      .send({ description: 'Sing a carol' });
+    expect(noChild.status).toBe(409);
+
+    // Upsert task when child exists.
+    const taskId = randomObjectId();
+    jest
+      .spyOn(SantaUser, 'findById')
+      .mockReturnValueOnce(q({ _id: me, name: 'Alice', pin: '1234', santaKey: giftee }))
+      .mockReturnValueOnce(q({ _id: giftee, name: 'Bob' }));
+    const upsert = jest
+      .spyOn(Task, 'findOneAndUpdate')
+      .mockReturnValueOnce(q({ _id: taskId, description: 'Sing a carol', updatedAt: '2026-12-14T10:00:00.000Z' }));
+    const saved = await request(app)
+      .put('/api/participant/task')
+      .set('Origin', ORIGIN)
+      .set('Cookie', cookie)
+      .send({ description: '  Sing a carol  ' });
+    expect(saved.status).toBe(200);
+    expect(saved.body).toEqual({ id: String(taskId), description: 'Sing a carol', updatedAt: '2026-12-14T10:00:00.000Z' });
+    expect(upsert.mock.calls[0][0]).toEqual({ santaId: String(me) });
+    expect(upsert.mock.calls[0][1]).toEqual({ $set: { assigneeId: giftee, description: 'Sing a carol' } });
+
+    // Delete task.
+    jest.spyOn(SantaUser, 'findById').mockReturnValueOnce(q({ _id: me, name: 'Alice', pin: '1234', santaKey: giftee }));
+    const del = jest.spyOn(Task, 'deleteOne').mockResolvedValueOnce({ deletedCount: 1 });
+    const removed = await request(app).delete('/api/participant/task').set('Origin', ORIGIN).set('Cookie', cookie);
+    expect(removed.status).toBe(204);
+    expect(del).toHaveBeenCalledWith({ santaId: String(me) });
+  });
+
+  test('shared task board requires login and hides who assigned each task', async () => {
+    expect((await request(app).get('/api/tasks')).status).toBe(401);
+
+    const a = randomObjectId();
+    const b = randomObjectId();
+    const tId = randomObjectId();
+    const cookie = await participantLogin(a, '1234');
+
+    jest.spyOn(SantaUser, 'findById').mockReturnValueOnce(q({ _id: a, name: 'Alice', pin: '1234' })); // requireParticipantOrAdmin
+    const taskFind = jest
+      .spyOn(Task, 'find')
+      .mockReturnValueOnce(q([{ _id: tId, assigneeId: b, description: 'Bring cookies', updatedAt: '2026-12-14T12:00:00.000Z' }]));
+    jest.spyOn(SantaUser, 'find').mockReturnValueOnce(q([{ _id: a, name: 'Alice' }, { _id: b, name: 'Bob' }]));
+
+    const res = await request(app).get('/api/tasks').set('Cookie', cookie);
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual([
+      {
+        id: String(tId),
+        description: 'Bring cookies',
+        assigneeId: String(b),
+        assigneeName: 'Bob',
+        updatedAt: '2026-12-14T12:00:00.000Z',
+      },
+    ]);
+    // Verify santaId is never projected or exposed on the shared task board.
+    expect(taskFind.mock.calls[0][1]).toEqual({ _id: 1, assigneeId: 1, description: 1, updatedAt: 1 });
+    expect(res.body[0].assignedById).toBeUndefined();
+    expect(res.body[0].assignedByName).toBeUndefined();
+    expect(res.body[0].santaId).toBeUndefined();
+  });
+
+  test('admin tasks endpoint reveals who assigned each task (and blocks participants)', async () => {
+    const a = randomObjectId();
+    const b = randomObjectId();
+    const tId = randomObjectId();
+    const userCookie = await participantLogin(a, '1234');
+    expect((await request(app).get('/api/admin/tasks').set('Cookie', userCookie)).status).toBe(401);
+
+    const adminCookie = await login();
+    jest
+      .spyOn(Task, 'find')
+      .mockReturnValueOnce(q([{ _id: tId, santaId: a, assigneeId: b, description: 'Bring cookies', createdAt: '2026-12-14T10:00:00.000Z', updatedAt: '2026-12-14T12:00:00.000Z' }]));
+    jest.spyOn(SantaUser, 'find').mockReturnValueOnce(q([{ _id: a, name: 'Alice' }, { _id: b, name: 'Bob' }]));
+
+    const res = await request(app).get('/api/admin/tasks').set('Cookie', adminCookie);
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual([
+      {
+        id: String(tId),
+        description: 'Bring cookies',
+        assignedById: String(a),
+        assignedByName: 'Alice',
+        assigneeId: String(b),
+        assigneeName: 'Bob',
+        createdAt: '2026-12-14T10:00:00.000Z',
+        updatedAt: '2026-12-14T12:00:00.000Z',
+      },
+    ]);
   });
 
   test('ObjectId codes are random, not sequential', () => {

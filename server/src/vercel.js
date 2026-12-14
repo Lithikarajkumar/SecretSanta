@@ -8,7 +8,8 @@
 const { loadConfig } = require('./config');
 const { connect, mongoose } = require('./db');
 const { createApp } = require('./app');
-const { SantaUser } = require('./models/SantaUser');
+const { SantaUser, randomPin } = require('./models/SantaUser');
+const { Task } = require('./models/Task');
 const { MongoRateLimitStore } = require('./rateLimitStore');
 
 let ready = null;
@@ -21,7 +22,11 @@ function init() {
         // Small pool: many short-lived instances share one Atlas cluster.
         await connect(config.mongoUri, { maxPoolSize: 5, minPoolSize: 0 });
       }
-      await Promise.all([SantaUser.syncIndexes(), MongoRateLimitStore.ensureIndexes()]);
+      await Promise.all([SantaUser.syncIndexes(), Task.syncIndexes(), MongoRateLimitStore.ensureIndexes()]);
+      const withoutPin = await SantaUser.find({ $or: [{ pin: { $exists: false } }, { pin: '' }] }, { _id: 1 }).lean();
+      if (withoutPin.length) {
+        await SantaUser.bulkWrite(withoutPin.map((u) => ({ updateOne: { filter: { _id: u._id }, update: { $set: { pin: randomPin() } } } })));
+      }
       return createApp(config, { clientDist: null, storeFor: (prefix) => new MongoRateLimitStore(prefix) });
     })().catch((err) => {
       ready = null; // try again on the next request

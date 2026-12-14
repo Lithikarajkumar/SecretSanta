@@ -5,13 +5,51 @@ import { firstValueFrom } from 'rxjs';
 export interface SantaUser {
   id: string;
   name: string;
-  email: string;
+  email: string | null;
+  pin: string | null;
   /** "Guess who" extras, set by import (no form field yet). */
   funnyTitle: string | null;
   guessQuote: string | null;
   /** _id of the person they gift; null until they reveal. Admin-only. */
   santaKey: string | null;
   gifteeName: string | null;
+}
+
+export interface RosterPerson {
+  id: string;
+  name: string;
+}
+
+export interface ParticipantTask {
+  id: string;
+  description: string;
+  updatedAt: string;
+}
+
+export interface ParticipantState {
+  user: RosterPerson;
+  assignedChild: RosterPerson | null;
+  myTask: ParticipantTask | null;
+  clue: SantaClue | null;
+}
+
+export interface SharedTask {
+  id: string;
+  description: string;
+  assigneeId: string;
+  assigneeName: string;
+  updatedAt: string;
+}
+
+export interface AdminTask {
+  id: string;
+  description: string;
+  assignedById: string;
+  assignedByName: string;
+  assigneeId: string;
+  assigneeName: string;
+  createdAt: string;
+  updatedAt: string;
 }
 
 /** A hint about who is buying for you; never their name. drawn=false: nobody has drawn you yet. */
@@ -48,10 +86,10 @@ export class ApiService {
   users() {
     return firstValueFrom(this.http.get<SantaUser[]>('/api/admin/users'));
   }
-  addUser(name: string, email: string) {
-    return firstValueFrom(this.http.post<SantaUser>('/api/admin/users', { name, email }));
+  addUser(name: string, email?: string, pin?: string) {
+    return firstValueFrom(this.http.post<SantaUser>('/api/admin/users', { name, email, pin }));
   }
-  updateUser(id: string, patch: { name?: string; email?: string }) {
+  updateUser(id: string, patch: { name?: string; email?: string | null; pin?: string }) {
     return firstValueFrom(this.http.patch<SantaUser>(`/api/admin/users/${id}`, patch));
   }
   deleteUser(id: string) {
@@ -68,9 +106,36 @@ export class ApiService {
       this.http.put<SantaKeyChange>(`/api/admin/users/${id}/santa-key`, { santaKey, password }),
     );
   }
+  adminTasks() {
+    return firstValueFrom(this.http.get<AdminTask[]>('/api/admin/tasks'));
+  }
+  deleteAdminTask(id: string) {
+    return firstValueFrom(this.http.delete<{ deleted: string }>(`/api/admin/tasks/${id}`));
+  }
 
-  reveal(code: string) {
-    return firstValueFrom(this.http.post<{ you: string | null; name: string; clue: SantaClue | null }>('/api/reveal', { code }));
+  roster() {
+    return firstValueFrom(this.http.get<RosterPerson[]>('/api/participant/roster'));
+  }
+  participantLogin(userId: string, pin: string) {
+    return firstValueFrom(this.http.post<RosterPerson>('/api/participant/login', { userId, pin }));
+  }
+  participantLogout() {
+    return firstValueFrom(this.http.post<void>('/api/participant/logout', {}));
+  }
+  participantMe() {
+    return firstValueFrom(this.http.get<ParticipantState>('/api/participant/me'));
+  }
+  participantReveal() {
+    return firstValueFrom(this.http.post<ParticipantState>('/api/participant/reveal', {}));
+  }
+  saveMyTask(description: string) {
+    return firstValueFrom(this.http.put<ParticipantTask>('/api/participant/task', { description }));
+  }
+  deleteMyTask() {
+    return firstValueFrom(this.http.delete<void>('/api/participant/task'));
+  }
+  sharedTasks() {
+    return firstValueFrom(this.http.get<SharedTask[]>('/api/tasks'));
   }
   settings() {
     return firstValueFrom(this.http.get<AppSettings>('/api/admin/settings'));
